@@ -1,0 +1,13 @@
+# AI/assistant related files
+AGENTS.md
+README.md
+
+# build artifacts
+build/
+kernel.elf
+*.iso
+*.o
+*.d
+
+# disk image (64 MB ext2, regenerated with `make disk.img`)
+disk.img
