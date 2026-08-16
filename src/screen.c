@@ -318,3 +318,14 @@ void screen_get_size(u8 *w, u8 *h)
     *w = (u8)scr_w;
     *h = (u8)scr_h;
 }
+
+void screen_fb_resolution(u32 *w, u32 *h)
+{
+    if (fb_enabled) {
+        *w = fb_w;
+        *h = fb_h;
+    } else {
+        *w = 0;
+        *h = 0;
+    }
+}

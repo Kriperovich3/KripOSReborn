@@ -41,4 +41,7 @@ void screen_set_cursor(u8 x, u8 y);
 void screen_set_cursor_visible(int visible);
 void screen_get_size(u8 *w, u8 *h);
 
+/* framebuffer pixel resolution (0,0 if VGA text mode) */
+void screen_fb_resolution(u32 *w, u32 *h);
+
 #endif

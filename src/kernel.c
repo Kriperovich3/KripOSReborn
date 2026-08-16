@@ -190,6 +190,19 @@ void kmain(u32 magic, u32 mbi_addr)
 #endif
     screen_set_color(SCREEN_COLOR_WHITE);
 
+    /* color strip: full width, one run of cells per VGA color (0xDB = block) */
+    u8 sw, sh;
+    screen_get_size(&sw, &sh);
+    int per = sw / 16;
+    for (int c = 0; c < 16; c++) {
+        screen_set_color((u8)c);
+        int n = per;
+        if (c == 15) n += sw % 16;
+        for (int i = 0; i < n; i++) screen_putchar(0xDB);
+    }
+    screen_set_color(SCREEN_COLOR_WHITE);
+    screen_write("\n");
+
     if (magic != MULTIBOOT_BOOTLOADER_MAGIC && magic != MULTIBOOT2_BOOTLOADER_MAGIC) {
         screen_write_color("WARNING: not booted by a Multiboot loader!\n", SCREEN_COLOR_YELLOW);
     } else if (magic == MULTIBOOT_BOOTLOADER_MAGIC) {

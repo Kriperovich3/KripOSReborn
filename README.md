@@ -26,6 +26,10 @@ Built and tested on **Arch Linux**.
   runaway programs
 - **Brainfuck interpreter** — `bf <file>`, 30000-cell tape, `.` prints,
   `,` reads the keyboard, ESC stops execution
+- **Boot color strip** — full-width bar with all 16 VGA colors right after
+  the logo
+- **fastfetch** — OS/KERNEL/RESOLUTION (framebuffer pixels)/SHELL/MEM/FS/DISK/
+  UPTIME/CPU (CPUID)/GPU rows
 
 ## Dependencies (Arch)
 
@@ -41,7 +45,7 @@ sudo pacman -S qemu-desktop gtk-vnc
 ./build.sh
 ```
 
-Produces `KripOSReborn 0.9.iso` and `kernel.elf`. A fresh persistent disk
+Produces `KripOSReborn 0.9.1.iso` and `kernel.elf`. A fresh persistent disk
 image (`disk.img`, 64 MB ext2) can be created with:
 
 ```bash
@@ -69,6 +73,7 @@ make run-nogui
 
 ## Version history
 
+- **0.9.1** — color strip at boot, fastfetch RESOLUTION/KERNEL/SHELL rows
 - **0.9** — TinyBASIC and Brainfuck interpreters (codename 'basic')
 - **0.8.1** — changelog `<version>` command + codename 'apps'
 - **0.8** — tech-games (pong / flappy / snake)

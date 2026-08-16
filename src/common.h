@@ -13,7 +13,8 @@ typedef uint64_t u64;
 typedef int32_t  i32;
 typedef size_t   usize;
 
-#define KERNEL_VERSION "KripOSReborn 0.9"
+#define KERNEL_NAME    "KripOSReborn 32 bit Kernel"
+#define KERNEL_VERSION "KripOSReborn 0.9.1"
 #define KERNEL_CODENAME "basic"
 
 /* x86 port I/O */

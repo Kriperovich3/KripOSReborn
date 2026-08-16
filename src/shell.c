@@ -228,7 +228,8 @@ static void cmd_fastfetch(void)
         "            +               ",
         ""
     };
-    static const char *labels[] = { "OS", "KERNEL", "MEM", "FS", "DISK", "UPTIME", "CPU", "GPU" };
+    static const char *labels[] = { "OS", "KERNEL", "RESOLUTION", "SHELL",
+                                    "MEM", "FS", "DISK", "UPTIME", "CPU", "GPU" };
     char val[48];
     char t1[16];
     char t2[16];
@@ -267,7 +268,7 @@ static void cmd_fastfetch(void)
             screen_write_color("KripOSReborn", SCREEN_COLOR_LIGHT_CYAN);
             screen_write("  ");
             screen_write_color(KERNEL_VERSION, SCREEN_COLOR_LIGHT_GRAY);
-        } else if (i < 9) {
+        } else if (i <= 10) {
             screen_write_color("  ", SCREEN_COLOR_WHITE);
             screen_write_color(labels[i - 1], SCREEN_COLOR_YELLOW);
             screen_write(": ");
@@ -276,23 +277,40 @@ static void cmd_fastfetch(void)
                     strncpy(val, KERNEL_VERSION, 39); val[39] = 0;
                     break;
                 case 1:
-                    strcpy(val, "32-bit i386");
+                    strcpy(val, KERNEL_NAME);
                     break;
-                case 2:
+                case 2: {
+                    u32 rw, rh;
+                    screen_fb_resolution(&rw, &rh);
+                    if (rw && rh) {
+                        itoa(rw, t1, 10);
+                        strcpy(val, t1);
+                        strcat(val, "x");
+                        itoa(rh, t1, 10);
+                        strcat(val, t1);
+                    } else {
+                        strcpy(val, "text 80x25");
+                    }
+                    break;
+                }
+                case 3:
+                    strcpy(val, "kripos shell");
+                    break;
+                case 4:
                     itoa(kmalloc_used() / 1024, t1, 10);
                     strcpy(val, t1);
                     strcat(val, "K / 1M");
                     break;
-                case 3:
+                case 5:
                     if (fs_on_disk()) strcpy(val, "ext2 (persistent)");
                     else strcpy(val, "RAM");
                     break;
-                case 4:
+                case 6:
                     itoa(disk_size_sectors() * 512 / (1024 * 1024), t1, 10);
                     strcpy(val, t1);
                     strcat(val, " MB");
                     break;
-                case 5:
+                case 7:
                     itoa(min, t1, 10);
                     itoa(sec, t2, 10);
                     strcpy(val, t1);
@@ -300,10 +318,10 @@ static void cmd_fastfetch(void)
                     strcat(val, t2);
                     strcat(val, "s");
                     break;
-                case 6:
+                case 8:
                     strncpy(val, cpu, 47); val[47] = 0;
                     break;
-                case 7:
+                case 9:
                     strcpy(val, "VGA (Bochs/QEMU)");
                     break;
                 default:
@@ -391,11 +409,13 @@ static void cmd_help(const char *arg)
     screen_write("). Keys: Up/Down = history, Ctrl+L = clear, Ctrl+C = cancel\n");
 }
 
-#define CHANGELOG_COUNT 9
+#define CHANGELOG_COUNT 10
 static const char *changelog_vers[CHANGELOG_COUNT] = {
-    "0.9", "0.8.1", "0.8", "0.7.1", "0.7", "0.6", "0.5", "0.4", "0.2",
+    "0.9.1", "0.9", "0.8.1", "0.8", "0.7.1", "0.7", "0.6", "0.5", "0.4", "0.2",
 };
 static const char *changelog_text[CHANGELOG_COUNT] = {
+    "  + boot: full-width color strip after the logo (all 16 VGA colors)\n"
+    "  + fastfetch: RESOLUTION (framebuffer pixels), KERNEL, SHELL rows\n",
     "  + TinyBASIC interpreter (basic <file>): LET/PRINT/INPUT/IF/GOTO/\n"
     "  GOSUB/RETURN/FOR..NEXT, SAVE/LOAD programs to the filesystem\n"
     "  + Brainfuck interpreter (bf <file>), 30000-cell tape\n"
@@ -432,7 +452,7 @@ static void cmd_changelog(const char *arg)
         }
         screen_write_color("changelog: no such version '", SCREEN_COLOR_LIGHT_RED);
         screen_write_color(arg, SCREEN_COLOR_LIGHT_RED);
-        screen_write_color("' (0.9, 0.8.1, 0.8, 0.7.1, 0.7, 0.6, 0.5, 0.4, 0.2)\n",
+        screen_write_color("' (0.9.1, 0.9, 0.8.1, 0.8, 0.7.1, 0.7, 0.6, 0.5, 0.4, 0.2)\n",
                            SCREEN_COLOR_LIGHT_RED);
         return;
     }
@@ -708,7 +728,7 @@ void shell_start(void)
         } else if (strcmp(cmd, "bf") == 0) {
             bf_run(strtok(NULL, &save));
         } else if (strcmp(cmd, "uname") == 0) {
-            screen_write(KERNEL_VERSION);
+            screen_write(KERNEL_NAME);
             screen_write(" i386\n");
         } else if (strcmp(cmd, "whoami") == 0) {
             screen_write("kripos\n");
