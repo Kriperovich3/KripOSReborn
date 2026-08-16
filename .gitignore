@@ -4,6 +4,7 @@ README.md
 
 # build artifacts
 build/
+iso/
 kernel.elf
 *.iso
 *.o
