@@ -20,7 +20,6 @@ Built and tested on **Arch Linux**.
   vendor + brand string)/GPU info
 - **tech-games** — Pong, Flappy Bird and Snake, fullscreen, cell-buffered
   rendering, ESC back to menu
-- Russian and US keyboard layouts, 100 Hz PIT timer, serial console output
 
 ## Dependencies (Arch)
 
@@ -72,5 +71,5 @@ make run-nogui
 
 ## Credits
 
-Inspired by the [x16-pros](https://github.com/x16-pros) project — thank you for
+Inspired by the [x16-pros](https://github.com/PRoX2011/x16-PRos) project — thank you for
 the motivation to write an OS from scratch. Built with GCC, NASM, GNU ld and GRUB.
