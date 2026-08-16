@@ -12,7 +12,8 @@ LDFLAGS = -m elf_i386 -T src/linker.ld
 AFLAGS  = -f elf32
 
 SRC_C = kernel.c screen.c string.c memory.c gdt.c idt.c timer.c \
-        keyboard.c serial.c disk.c fs.c ext2fs.c shell.c editor.c panic.c games.c
+        keyboard.c serial.c disk.c fs.c ext2fs.c shell.c editor.c panic.c games.c \
+        basic.c bf.c
 SRC_S = boot.asm idt.asm
 
 OBJ = $(SRC_C:%.c=build/%.o) $(SRC_S:%.asm=build/%_asm.o)

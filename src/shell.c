@@ -13,6 +13,8 @@
 
 extern void editor_run(const char *filename);
 extern void games_run(void);
+extern void basic_run(const char *filename);
+extern void bf_run(const char *filename);
 
 static char linebuf[CMD_LINE_MAX];
 static int  line_len = 0;
@@ -337,6 +339,8 @@ static const char *help_entries[][2] = {
     { "vim <file>",  "same as edit" },
     { "fastfetch",   "system info (neofetch-style)" },
     { "tech-games",  "game menu: pong, flappy bird, snake" },
+    { "basic",       "TinyBASIC interpreter (basic <file>)" },
+    { "bf",          "run a Brainfuck program (bf <file>)" },
     { "reboot",      "reboot the system" },
     { "poweroff",    "power off (QEMU)" },
     { "whoami",      "current user" },
@@ -387,11 +391,15 @@ static void cmd_help(const char *arg)
     screen_write("). Keys: Up/Down = history, Ctrl+L = clear, Ctrl+C = cancel\n");
 }
 
-#define CHANGELOG_COUNT 8
+#define CHANGELOG_COUNT 9
 static const char *changelog_vers[CHANGELOG_COUNT] = {
-    "0.8.1", "0.8", "0.7.1", "0.7", "0.6", "0.5", "0.4", "0.2",
+    "0.9", "0.8.1", "0.8", "0.7.1", "0.7", "0.6", "0.5", "0.4", "0.2",
 };
 static const char *changelog_text[CHANGELOG_COUNT] = {
+    "  + TinyBASIC interpreter (basic <file>): LET/PRINT/INPUT/IF/GOTO/\n"
+    "  GOSUB/RETURN/FOR..NEXT, SAVE/LOAD programs to the filesystem\n"
+    "  + Brainfuck interpreter (bf <file>), 30000-cell tape\n"
+    "  + ESC or Ctrl+C breaks runaway programs\n",
     "  + changelog <version>: show what was added in a specific version\n",
     "  + tech-games: mini games (pong, flappy bird, snake)\n"
     "  + games use the full screen, ESC - back to menu, 'exit' - back to shell\n",
@@ -424,7 +432,7 @@ static void cmd_changelog(const char *arg)
         }
         screen_write_color("changelog: no such version '", SCREEN_COLOR_LIGHT_RED);
         screen_write_color(arg, SCREEN_COLOR_LIGHT_RED);
-        screen_write_color("' (0.8.1, 0.8, 0.7.1, 0.7, 0.6, 0.5, 0.4, 0.2)\n",
+        screen_write_color("' (0.9, 0.8.1, 0.8, 0.7.1, 0.7, 0.6, 0.5, 0.4, 0.2)\n",
                            SCREEN_COLOR_LIGHT_RED);
         return;
     }
@@ -695,6 +703,10 @@ void shell_start(void)
             cmd_fastfetch();
         } else if (strcmp(cmd, "tech-games") == 0 || strcmp(cmd, "games") == 0) {
             games_run();
+        } else if (strcmp(cmd, "basic") == 0) {
+            basic_run(strtok(NULL, &save));
+        } else if (strcmp(cmd, "bf") == 0) {
+            bf_run(strtok(NULL, &save));
         } else if (strcmp(cmd, "uname") == 0) {
             screen_write(KERNEL_VERSION);
             screen_write(" i386\n");

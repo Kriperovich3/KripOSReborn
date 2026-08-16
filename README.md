@@ -20,6 +20,12 @@ Built and tested on **Arch Linux**.
   vendor + brand string)/GPU info
 - **tech-games** — Pong, Flappy Bird and Snake, fullscreen, cell-buffered
   rendering, ESC back to menu
+- **TinyBASIC interpreter** — `basic` (interactive) or `basic <file>`:
+  LET/PRINT/INPUT/IF..THEN/GOTO/GOSUB..RETURN/FOR..NEXT, integer expressions
+  with comparison operators, SAVE/LOAD programs to the filesystem, ESC breaks
+  runaway programs
+- **Brainfuck interpreter** — `bf <file>`, 30000-cell tape, `.` prints,
+  `,` reads the keyboard, ESC stops execution
 
 ## Dependencies (Arch)
 
@@ -35,7 +41,7 @@ sudo pacman -S qemu-desktop gtk-vnc
 ./build.sh
 ```
 
-Produces `KripOSReborn 0.8.1.iso` and `kernel.elf`. A fresh persistent disk
+Produces `KripOSReborn 0.9.iso` and `kernel.elf`. A fresh persistent disk
 image (`disk.img`, 64 MB ext2) can be created with:
 
 ```bash
@@ -55,13 +61,15 @@ make run-nogui
 ## Project layout
 
 - `src/` — kernel (kernel.c, shell.c, editor.c, disk.c ATA-PIO, ext2fs.c, fs.c,
-  screen.c VGA+fb, games.c, keyboard.c US+RU, timer.c, ...)
+  screen.c VGA+fb, games.c, basic.c TinyBASIC, bf.c Brainfuck, keyboard.c US,
+  timer.c, ...)
 - `boot/grub/grub.cfg` — GRUB menu source (multiboot2!)
 - `tools/` — build helpers: `gen_logo.py`, `gen_font.py` + cp866 8x8 font
 - `logo.txt`, `ascii-art.txt` — banner and fastfetch artwork
 
 ## Version history
 
+- **0.9** — TinyBASIC and Brainfuck interpreters (codename 'basic')
 - **0.8.1** — changelog `<version>` command + codename 'apps'
 - **0.8** — tech-games (pong / flappy / snake)
 - **0.7.1** — fullscreen 1920x1080 instead of centered 1024x768

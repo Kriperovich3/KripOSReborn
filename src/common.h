@@ -13,8 +13,8 @@ typedef uint64_t u64;
 typedef int32_t  i32;
 typedef size_t   usize;
 
-#define KERNEL_VERSION "KripOSReborn 0.8.1"
-#define KERNEL_CODENAME "apps"
+#define KERNEL_VERSION "KripOSReborn 0.9"
+#define KERNEL_CODENAME "basic"
 
 /* x86 port I/O */
 static inline void outb(u16 port, u8 val)  { __asm__ volatile("outb %0, %1" : : "a"(val), "Nd"(port)); }
