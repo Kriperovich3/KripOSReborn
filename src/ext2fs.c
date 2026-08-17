@@ -71,6 +71,12 @@ static u32   e_bpg, e_ipg, e_first_ino, e_inode_size, e_groups, e_total_blocks;
 static u8   *e_gd = NULL;             /* group descriptors (heap) */
 static u8   *e_scratch = NULL;        /* one-block scratch buffer */
 static u8   *e_sb = NULL;             /* superblock (kept intact for sb_save) */
+static u32   e_base = 0;              /* filesystem start (LBA), for partitions */
+
+void ext2_set_base(u32 lba)
+{
+    e_base = lba;
+}
 
 /* ---- low level helpers ---- */
 
@@ -81,12 +87,12 @@ static void w32(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v
 
 static int rd_block(u32 blk, void *buf)
 {
-    return disk_read_sectors(blk * (e_bs / 512), e_bs / 512, buf);
+    return disk_read_sectors(e_base + blk * (e_bs / 512), e_bs / 512, buf);
 }
 
 static int wr_block(u32 blk, const void *buf)
 {
-    return disk_write_sectors(blk * (e_bs / 512), e_bs / 512, buf);
+    return disk_write_sectors(e_base + blk * (e_bs / 512), e_bs / 512, buf);
 }
 
 static u32 sb_get(u32 off) { return r32(e_sb + off); }
@@ -122,7 +128,7 @@ static void gd_save(u32 g)
 
 static void sb_save(void)
 {
-    disk_write_sectors(2, 2, e_sb);
+    disk_write_sectors(e_base + 2, 2, e_sb);
 }
 
 /* ---- inode I/O ---- */
@@ -589,7 +595,7 @@ int ext2_mount(void)
     if (!e_sb) return 0;
 
     /* superblock is at byte offset 1024 = sector 2 */
-    if (disk_read_sectors(2, 2, e_scratch) < 0) return 0;
+    if (disk_read_sectors(e_base + 2, 2, e_scratch) < 0) return 0;
     if (r16(e_scratch + SB_MAGIC) != EXT2_MAGIC) return 0;
     memcpy(e_sb, e_scratch, 1024);
 

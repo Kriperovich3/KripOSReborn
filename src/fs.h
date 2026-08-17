@@ -19,6 +19,7 @@ typedef struct {
 } fs_entry_t;
 
 void   fs_init(void);
+void   fs_set_base(u32 lba);          /* ext2 filesystem offset (LBA), for partitions */
 int    fs_on_disk(void);              /* 1 = ext2 on disk, 0 = RAM filesystem */
 i32    fs_root(void);
 i32    fs_find(i32 parent, const char *name);

@@ -169,6 +169,7 @@ char kbd_getch(void)
             if (e.released) continue;
             if (e.ch) return e.ch;
             if (e.key == KEY_ENTER) return '\n';
+            if (e.key == KEY_BACKSPACE) return '\b';
         }
         cpu_halt();
     }

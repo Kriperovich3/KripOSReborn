@@ -9,27 +9,36 @@ Built and tested on **Arch Linux**.
 
 - **multiboot2 + framebuffer console** — 1920x1080x32, built-in 8x8 cp866 font,
   auto font scaling to fill the whole screen (VGA text mode 80x25 also works)
-- **Shell** — `ls`, `cat`, `cd`, `mkdir`, `rm`, `echo`, `vim`/`edit`, `fastfetch`,
-  `changelog`, `help`, `uptime`, `time`, tab-completion for filenames, command
-  history with arrow keys, Ctrl+C / Ctrl+L
+- **Shell** — `ls`, `cat`, `cd`, `mkdir`, `rm`, `echo`, `vim`/`edit`, `kripfetch`
+  (ex-fastfetch, reads USER/HOST from /etc/sys.conf), `changelog`, `help`,
+  `uptime`, `time`, tab-completion for filenames, command history with arrow
+  keys, Ctrl+C / Ctrl+L
 - **vim-style editor** — insert/normal modes, `:wq` to save, `.vimrc` support
   (`set number`, `set expandtab`, `set tabstop=N`, `set autoindent`)
 - **Persistent ext2 filesystem** — everything survives reboot/poweroff
   (tested with a real poweroff + reboot cycle)
-- **fastfetch** — rocket ASCII icon, OS/KERNEL/MEM/FS/DISK/UPTIME/CPU (CPUID,
-  vendor + brand string)/GPU info
-- **tech-games** — Pong, Flappy Bird and Snake, fullscreen, cell-buffered
-  rendering, ESC back to menu
+- **kripfetch** — rocket ASCII icon, OS/USER/HOST/KERNEL/RESOLUTION/SHELL/MEM/FS/
+  DISK/UPTIME/CPU (CPUID, vendor + brand string)/GPU rows
+- **tech-games** — Pong, Flappy Bird, Snake and **Paint** (PS/2 mouse + keyboard
+  fallback WASD/arrows, 16-color palette, undo Ctrl+Z, save as BMP to the
+  filesystem), fullscreen, cell-buffered rendering, ESC back to menu
+- **PS/2 mouse driver** — IRQ12, polled API (`mouse_init/mouse_poll/mouse_get`)
 - **TinyBASIC interpreter** — `basic` (interactive) or `basic <file>`:
   LET/PRINT/INPUT/IF..THEN/GOTO/GOSUB..RETURN/FOR..NEXT, integer expressions
   with comparison operators, SAVE/LOAD programs to the filesystem, ESC breaks
   runaway programs
 - **Brainfuck interpreter** — `bf <file>`, 30000-cell tape, `.` prints,
   `,` reads the keyboard, ESC stops execution
+- **Networking (NE2000 PCI)** — ARP/IP/ICMP/TCP stack: `ping`, `ftp` client
+  (login, PASV, dir, get — files land on the ext2 filesystem), `ftpserv`
+  (port 21, PASV data 21000+)
+- **DOS subsystem** — 8086 interpreter (`dosemu.c`) + DOS API (`dos.c`,
+  int 21h, MZ loader): run `.com`/`.exe` files with the `dos /path/file` command
+- **Windows-like installer** — `install` command: MBR partition + GRUB +
+  ready-made ext2 filesystem + /etc/sys.conf (user/password), boot the disk
+  without the ISO afterwards
 - **Boot color strip** — full-width bar with all 16 VGA colors right after
   the logo
-- **fastfetch** — OS/KERNEL/RESOLUTION (framebuffer pixels)/SHELL/MEM/FS/DISK/
-  UPTIME/CPU (CPUID)/GPU rows
 
 ## Dependencies (Arch)
 
@@ -45,7 +54,7 @@ sudo pacman -S qemu-desktop gtk-vnc
 ./build.sh
 ```
 
-Produces `KripOSReborn 0.9.1.iso` and `kernel.elf`. A fresh persistent disk
+Produces `KripOSReborn 1.0-DEV-7.iso` and `kernel.elf`. A fresh persistent disk
 image (`disk.img`, 64 MB ext2) can be created with:
 
 ```bash
@@ -66,13 +75,25 @@ make run-nogui
 
 - `src/` — kernel (kernel.c, shell.c, editor.c, disk.c ATA-PIO, ext2fs.c, fs.c,
   screen.c VGA+fb, games.c, basic.c TinyBASIC, bf.c Brainfuck, keyboard.c US,
-  timer.c, ...)
+  mouse.c PS/2, timer.c, net.c ARP/IP/ICMP/TCP + NE2000, ftp.c client+server,
+  install.c installer, settings.c /etc/sys.conf, dosemu.c 8086 interpreter,
+  dos.c DOS API, ...)
 - `boot/grub/grub.cfg` — GRUB menu source (multiboot2!)
 - `tools/` — build helpers: `gen_logo.py`, `gen_font.py` + cp866 8x8 font
 - `logo.txt`, `ascii-art.txt` — banner and fastfetch artwork
 
 ## Version history
 
+- **1.0-DEV-7** — Paint: PS/2 mouse + keyboard fallback (WASD/arrows draw with
+  Space/Enter, erase with Backspace), 16-color palette, undo Ctrl+Z, save as
+  BMP, codename 'paint'
+- **1.0-DEV-6** — installer progress bar (`[####..] NN%`), codename 'progress'
+- **1.0-DEV-5** — DOS subsystem: 8086 interpreter + DOS API, run .com/.exe
+  files, codename 'dos'
+- **1.0-DEV-4** — networking: NE2000 (PCI), ARP/IP/ICMP/TCP, ping, ftp client,
+  ftpserv, PS/2 mouse + Paint work started, codename 'network'
+- **1.0-DEV-1** — Windows-like installer, kripfetch, /etc/sys.conf, LICENSE.txt,
+  codename 'installer'
 - **0.9.1** — color strip at boot, fastfetch RESOLUTION/KERNEL/SHELL rows
 - **0.9** — TinyBASIC and Brainfuck interpreters (codename 'basic')
 - **0.8.1** — changelog `<version>` command + codename 'apps'

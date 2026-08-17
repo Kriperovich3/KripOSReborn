@@ -18,8 +18,8 @@
 
 /* maximum logical grid (144x96 covers 3456x2304 at 3x scale, 2304x1536 at
    2x scale and 1152x768 at 1x without clamping) */
-#define CELLS_MAX_W 144
-#define CELLS_MAX_H 96
+#define CELLS_MAX_W 240
+#define CELLS_MAX_H 135
 
 static volatile u16 *vga = (volatile u16 *)VGA_MEMORY;
 
@@ -29,7 +29,8 @@ static u16 cells[CELLS_MAX_W * CELLS_MAX_H];
 /* logical grid size: 80x25 in VGA text mode, bigger in framebuffer mode */
 static int scr_w = VGA_WIDTH;
 static int scr_h = VGA_HEIGHT;
-static int fb_scale = 1;        /* font pixel scale in framebuffer mode */
+static u32 fb_cw = 8;           /* cell box size in pixels (scaled font) */
+static u32 fb_ch = 8;
 
 static u8 screen_color = 0x0F;      /* white on black */
 static u8 screen_cursor_x = 0;
@@ -85,6 +86,14 @@ static void fb_pixel(u32 x, u32 y, u32 rgb)
 }
 
 /* Draw one cell (optionally inverted for the software cursor) */
+static void fb_fill_rect(u32 x0, u32 y0, u32 x1, u32 y1, u32 rgb)
+{
+    for (u32 y = y0; y < y1; y++)
+        for (u32 x = x0; x < x1; x++)
+            fb_pixel(x, y, rgb);
+}
+
+/* draw one cell scaled to the cell box (fb_cw x fb_ch pixels) */
 static void fb_draw_cell(int cx, int cy, int invert)
 {
     u16 v = cells[cy * scr_w + cx];
@@ -93,8 +102,8 @@ static void fb_draw_cell(int cx, int cy, int invert)
     if (invert) { u8 t = fg; fg = bg; bg = t; }
     const u8 *glyph = font8x8[(u8)v & 0xFF];
 
-    u32 x0 = fb_xoff + (u32)cx * FB_FONT_W * fb_scale;
-    u32 y0 = fb_yoff + (u32)cy * FB_FONT_H * fb_scale;
+    u32 x0 = fb_xoff + (u32)cx * fb_cw;
+    u32 y0 = fb_yoff + (u32)cy * fb_ch;
     u32 frgb = (u32)palette[fg & 0xF][0] << fb_red_pos
              | (u32)palette[fg & 0xF][1] << fb_green_pos
              | (u32)palette[fg & 0xF][2] << fb_blue_pos;
@@ -106,10 +115,11 @@ static void fb_draw_cell(int cx, int cy, int invert)
         u8 bits = glyph[row];
         for (int col = 0; col < FB_FONT_W; col++) {
             u32 colrgb = (bits & (0x80 >> col)) ? frgb : brgb;
-            for (int dy = 0; dy < fb_scale; dy++)
-                for (int dx = 0; dx < fb_scale; dx++)
-                    fb_pixel(x0 + (u32)col * fb_scale + (u32)dx,
-                             y0 + (u32)row * fb_scale + (u32)dy, colrgb);
+            u32 xa = x0 + (u32)col * fb_cw / FB_FONT_W;
+            u32 xb = x0 + ((u32)col + 1) * fb_cw / FB_FONT_W;
+            u32 ya = y0 + (u32)row * fb_ch / FB_FONT_H;
+            u32 yb = y0 + ((u32)row + 1) * fb_ch / FB_FONT_H;
+            fb_fill_rect(xa, ya, xb, yb, colrgb);
         }
     }
 }
@@ -154,7 +164,8 @@ void screen_init(void)
 {
     scr_w = VGA_WIDTH;
     scr_h = VGA_HEIGHT;
-    fb_scale = 1;
+    fb_cw = 8;
+    fb_ch = 8;
     for (int i = 0; i < scr_w * scr_h; i++)
         cells[i] = 0x0F00 | ' ';
     screen_cursor_x = 0;
@@ -184,9 +195,10 @@ void screen_fb_init(u32 addr, u32 pitch, u32 width, u32 height, u32 bpp,
         if ((int)(width / (FB_FONT_W * scale)) <= CELLS_MAX_W &&
             (int)(height / (FB_FONT_H * scale)) <= CELLS_MAX_H)
             break;
-    fb_scale = scale;
-    scr_w = (int)(width / (FB_FONT_W * fb_scale));
-    scr_h = (int)(height / (FB_FONT_H * fb_scale));
+    fb_cw = FB_FONT_W * (u32)scale;
+    fb_ch = FB_FONT_H * (u32)scale;
+    scr_w = (int)(width / fb_cw);
+    scr_h = (int)(height / fb_ch);
     if (scr_w < 1) scr_w = 1;
     if (scr_h < 1) scr_h = 1;
     if (scr_w > CELLS_MAX_W) scr_w = CELLS_MAX_W;
@@ -319,6 +331,20 @@ void screen_get_size(u8 *w, u8 *h)
     *h = (u8)scr_h;
 }
 
+void screen_get_cell_box(u32 *cw, u32 *ch)
+{
+    *cw = fb_cw;
+    *ch = fb_ch;
+}
+
+void screen_palette_rgb(u8 color, u8 *r, u8 *g, u8 *b)
+{
+    if (color > 15) color = 0;
+    *r = palette[color][0];
+    *g = palette[color][1];
+    *b = palette[color][2];
+}
+
 void screen_fb_resolution(u32 *w, u32 *h)
 {
     if (fb_enabled) {
@@ -328,4 +354,69 @@ void screen_fb_resolution(u32 *w, u32 *h)
         *w = 0;
         *h = 0;
     }
+}
+
+/* logical console resolution (from screen_set_resolution; 0,0 = unset) */
+static u32 res_w = 0;
+static u32 res_h = 0;
+
+void screen_logical_resolution(u32 *w, u32 *h)
+{
+    *w = res_w;
+    *h = res_h;
+}
+
+void screen_set_resolution(u32 w, u32 h)
+{
+    if (!fb_enabled) return;
+    if (!w || !h) {
+        /* fullscreen: largest font scale that fills the physical screen */
+        int scale;
+        for (scale = 3; scale >= 1; scale--)
+            if ((int)(fb_w / (FB_FONT_W * scale)) <= CELLS_MAX_W &&
+                (int)(fb_h / (FB_FONT_H * scale)) <= CELLS_MAX_H)
+                break;
+        fb_cw = FB_FONT_W * (u32)scale;
+        fb_ch = FB_FONT_H * (u32)scale;
+        scr_w = (int)(fb_w / fb_cw);
+        scr_h = (int)(fb_h / fb_ch);
+        if (scr_w < 1) scr_w = 1;
+        if (scr_h < 1) scr_h = 1;
+        if (scr_w > CELLS_MAX_W) scr_w = CELLS_MAX_W;
+        if (scr_h > CELLS_MAX_H) scr_h = CELLS_MAX_H;
+        fb_xoff = 0;
+        fb_yoff = 0;
+        res_w = 0;
+        res_h = 0;
+        screen_clear();
+        return;
+    }
+    /* requested resolution: keep the fullscreen grid and zoom it
+       uniformly (min of w/fb_w and h/fb_h) so the OS occupies a
+       (w x h) area centered on the physical screen - higher
+       resolutions make the OS itself bigger */
+    int scale;
+    for (scale = 3; scale >= 1; scale--)
+        if ((int)(fb_w / (FB_FONT_W * scale)) <= CELLS_MAX_W &&
+            (int)(fb_h / (FB_FONT_H * scale)) <= CELLS_MAX_H)
+            break;
+    scr_w = (int)(fb_w / (FB_FONT_W * scale));
+    scr_h = (int)(fb_h / (FB_FONT_H * scale));
+    if (scr_w < 1) scr_w = 1;
+    if (scr_h < 1) scr_h = 1;
+    if (scr_w > CELLS_MAX_W) scr_w = CELLS_MAX_W;
+    if (scr_h > CELLS_MAX_H) scr_h = CELLS_MAX_H;
+    u32 cw = (u32)(FB_FONT_W * scale) * w / fb_w;
+    u32 chh = (u32)(FB_FONT_H * scale) * h / fb_h;
+    fb_cw = (cw < chh) ? cw : chh;
+    fb_ch = fb_cw;                  /* uniform zoom, square cells */
+    if (fb_cw < 1) fb_cw = 1;
+    if (fb_ch < 1) fb_ch = 1;
+    if (fb_cw > fb_w / (u32)scr_w) fb_cw = fb_w / (u32)scr_w;
+    if (fb_ch > fb_h / (u32)scr_h) fb_ch = fb_h / (u32)scr_h;
+    fb_xoff = (fb_w - fb_cw * (u32)scr_w) / 2;
+    fb_yoff = (fb_h - fb_ch * (u32)scr_h) / 2;
+    res_w = w;
+    res_h = h;
+    screen_clear();
 }

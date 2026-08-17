@@ -8,8 +8,10 @@
 #include "idt.h"
 #include "timer.h"
 #include "keyboard.h"
+#include "mouse.h"
 #include "fs.h"
 #include "logo.h"
+#include "net.h"
 
 #define MULTIBOOT_BOOTLOADER_MAGIC 0x2BADB002
 #define MULTIBOOT2_BOOTLOADER_MAGIC 0x36D76289
@@ -41,6 +43,7 @@ typedef struct {
 } multiboot2_tag_t;
 
 #define MB2_TAG_END        0
+#define MB2_TAG_CMDLINE    1
 #define MB2_TAG_MMAP       6
 #define MB2_TAG_FRAMEBUFFER 8
 
@@ -89,6 +92,9 @@ static void mb2_setup_video(u32 mbi_addr)
                                fb->framebuffer_height,
                                fb->framebuffer_bpp,
                                red_pos, green_pos, blue_pos);
+                /* default console: fullscreen (settings can pick 640x480,
+                   1280x720 or 1920x1080) */
+                screen_set_resolution(0, 0);
             }
             /* type 2 (EGA text): nothing to do, VGA text is already up */
         }
@@ -119,7 +125,34 @@ static u32 mb2_total_memory(u32 mbi_addr)
     return (u32)(sum / 1024);
 }
 
+void install_run(void);
 void shell_start(void);
+
+/* return the multiboot2 boot command line, or "" if none (tag type 1) */
+static const char *mb2_cmdline(u32 mbi_addr)
+{
+    multiboot2_tag_t *tag = (multiboot2_tag_t *)(mbi_addr + 8);
+    u32 total = *(u32 *)mbi_addr;
+
+    while ((u32)tag < mbi_addr + total) {
+        if (tag->type == MB2_TAG_END) break;
+        if (tag->type == MB2_TAG_CMDLINE)
+            return (const char *)((u8 *)tag + 8);
+        tag = (multiboot2_tag_t *)((u8 *)tag + ((tag->size + 7) & ~7u));
+    }
+    return "";
+}
+
+/* does s contain needle? (no strstr in the minimal string.c) */
+static int str_contains(const char *s, const char *needle)
+{
+    for (; *s; s++) {
+        const char *a = s, *b = needle;
+        while (*b && *a == *b) { a++; b++; }
+        if (!*b) return 1;
+    }
+    return 0;
+}
 
 void kmain(u32 magic, u32 mbi_addr)
 {
@@ -131,6 +164,7 @@ void kmain(u32 magic, u32 mbi_addr)
     idt_init();
     timer_init();
     keyboard_init();
+    mouse_init();
     fs_init();
 
     /* set up the display: GRUB (multiboot2) may provide a framebuffer */
@@ -229,11 +263,29 @@ void kmain(u32 magic, u32 mbi_addr)
     } else {
         screen_write_color("RAM filesystem", SCREEN_COLOR_YELLOW);
     }
+    if (net_init()) {
+        screen_write(" | ");
+        screen_write_color("network up", SCREEN_COLOR_GREEN);
+        char mac[24];
+        net_get_mac(mac);
+        screen_write(" (");
+        screen_write(mac);
+        screen_write(", " NET_IP_TEXT ")");
+    }
     screen_write(" | vim-editor\n");
     screen_write("\n");
 
     /* enable interrupts and go to shell */
     cpu_sti();
+
+    /* "install" on the command line (GRUB "Installer" menu entry):
+       run the installer directly instead of dropping to the shell */
+    if (magic == MULTIBOOT2_BOOTLOADER_MAGIC &&
+        str_contains(mb2_cmdline(mbi_addr), "install")) {
+        install_run();
+        for (;;) cpu_halt();
+    }
+
     shell_start();
 
     for (;;) cpu_halt();

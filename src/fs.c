@@ -9,6 +9,7 @@
 #include "disk.h"
 
 int  ext2_mount(void);
+void ext2_set_base(u32 lba);
 int  ext2_active(void);
 int  ext2_create(i32 parent, const char *name, u8 is_dir);
 int  ext2_delete(i32 entry);
@@ -202,8 +203,29 @@ void fs_init(void)
     fs_backend = 0;
     ram_init();
 
+    /* an installed system keeps the filesystem inside a bootable MBR
+       partition (flag 0x80, type 0x83) - mount it there first */
+    u8 mbr[512];
+    if (disk_init() &&
+        disk_read_sectors(0, 1, mbr) == 0 &&
+        mbr[446 + 0] == 0x80 && mbr[446 + 4] == 0x83) {
+        u32 start = (u32)mbr[454] | ((u32)mbr[455] << 8) |
+                    ((u32)mbr[456] << 16) | ((u32)mbr[457] << 24);
+        ext2_set_base(start);
+        if (ext2_mount()) {
+            fs_backend = 1;
+            return;
+        }
+    }
+    /* dev image: whole-disk ext2 without a partition table */
+    ext2_set_base(0);
     if (ext2_mount())
         fs_backend = 1;
+}
+
+void fs_set_base(u32 lba)
+{
+    ext2_set_base(lba);
 }
 
 int fs_on_disk(void) { return fs_backend == 1; }

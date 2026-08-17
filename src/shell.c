@@ -13,8 +13,15 @@
 
 extern void editor_run(const char *filename);
 extern void games_run(void);
+extern void settings_run(void);
 extern void basic_run(const char *filename);
 extern void bf_run(const char *filename);
+extern void install_run(void);
+extern void dos_run(const char *arg);
+extern int cmd_ftp(const char *arg);
+extern int cmd_ftpserv(const char *arg);
+
+#include "net.h"
 
 static char linebuf[CMD_LINE_MAX];
 static int  line_len = 0;
@@ -29,7 +36,58 @@ static int  hist_pos = -1;
 static u8 prompt_color = SCREEN_COLOR_LIGHT_GREEN;
 static u8 path_color   = SCREEN_COLOR_LIGHT_CYAN;
 
-static char *cwd_string(void)
+/* ---- system identity from /etc/sys.conf ---- */
+
+static char sys_user[24] = "kripos";
+static char sys_host[24] = "kripos-pc";
+static char sys_pass[24] = "";
+
+static void sys_load_config(void)
+{
+    i32 f = fs_lookup("/etc/sys.conf");
+    if (f < 0 || fs_entry_is_dir(f)) return;
+    u32 size = fs_entry_size(f);
+    if (size == 0 || size > 512) return;
+    char *buf = (char *)kmalloc(size + 1);
+    if (!buf) return;
+    fs_read(f, buf, size);
+    buf[size] = 0;
+
+    /* parse line by line: strtok splits on spaces only, useless here */
+    char *p = buf;
+    while (p && *p) {
+        int nl = strchr(p, '\n');
+        if (nl >= 0) p[nl] = 0;
+        if (strncmp(p, "username=", 9) == 0 && p[9])
+            strncpy(sys_user, p + 9, 23), sys_user[23] = 0;
+        else if (strncmp(p, "hostname=", 9) == 0 && p[9])
+            strncpy(sys_host, p + 9, 23), sys_host[23] = 0;
+        else if (strncmp(p, "password=", 9) == 0) {
+            int n = 0;
+            while (p[9 + n] && n < 23) {
+                sys_pass[n] = (char)(p[9 + n] ^ 0x5A);
+                n++;
+            }
+            sys_pass[n] = 0;
+        }
+        p = nl >= 0 ? p + nl + 1 : NULL;
+    }
+    kfree(buf);
+}
+
+static void prompt_user(void)
+{
+    screen_set_color(prompt_color);
+    screen_write(sys_user);
+    screen_set_color(SCREEN_COLOR_LIGHT_GRAY);
+    screen_write("@");
+    screen_set_color(prompt_color);
+    screen_write(sys_host);
+    screen_set_color(SCREEN_COLOR_YELLOW);
+    screen_write(":");
+}
+
+char *cwd_string(void)
 {
     static char path[FS_MAX_ENTRIES * FS_MAX_NAME];
     char parts[FS_MAX_ENTRIES][FS_MAX_NAME];
@@ -50,8 +108,7 @@ static char *cwd_string(void)
 
 static void print_prompt(void)
 {
-    screen_set_color(prompt_color);
-    screen_write("kripos:");
+    prompt_user();
     screen_set_color(path_color);
     screen_write(cwd_string());
     screen_set_color(SCREEN_COLOR_YELLOW);
@@ -208,7 +265,7 @@ static void cpuid(u32 leaf, u32 *a, u32 *b, u32 *c, u32 *d)
     asm volatile("cpuid" : "=a"(*a), "=b"(*b), "=c"(*c), "=d"(*d) : "a"(leaf));
 }
 
-static void cmd_fastfetch(void)
+static void cmd_kripfetch(void)
 {
     static const char *logo[] = {
         "             .  .           ",
@@ -228,8 +285,8 @@ static void cmd_fastfetch(void)
         "            +               ",
         ""
     };
-    static const char *labels[] = { "OS", "KERNEL", "RESOLUTION", "SHELL",
-                                    "MEM", "FS", "DISK", "UPTIME", "CPU", "GPU" };
+    static const char *labels[] = { "OS", "USER", "HOST", "KERNEL", "RESOLUTION",
+                                    "SHELL", "MEM", "FS", "DISK", "UPTIME", "CPU", "GPU" };
     char val[48];
     char t1[16];
     char t2[16];
@@ -268,7 +325,7 @@ static void cmd_fastfetch(void)
             screen_write_color("KripOSReborn", SCREEN_COLOR_LIGHT_CYAN);
             screen_write("  ");
             screen_write_color(KERNEL_VERSION, SCREEN_COLOR_LIGHT_GRAY);
-        } else if (i <= 10) {
+        } else if (i <= 12) {
             screen_write_color("  ", SCREEN_COLOR_WHITE);
             screen_write_color(labels[i - 1], SCREEN_COLOR_YELLOW);
             screen_write(": ");
@@ -277,11 +334,19 @@ static void cmd_fastfetch(void)
                     strncpy(val, KERNEL_VERSION, 39); val[39] = 0;
                     break;
                 case 1:
+                    strncpy(val, sys_user, 23); val[23] = 0;
+                    break;
+                case 2:
+                    strncpy(val, sys_host, 23); val[23] = 0;
+                    break;
+                case 3:
                     strcpy(val, KERNEL_NAME);
                     break;
-                case 2: {
+                case 4: {
                     u32 rw, rh;
-                    screen_fb_resolution(&rw, &rh);
+                    screen_logical_resolution(&rw, &rh);
+                    if (!rw || !rh)
+                        screen_fb_resolution(&rw, &rh);
                     if (rw && rh) {
                         itoa(rw, t1, 10);
                         strcpy(val, t1);
@@ -293,24 +358,24 @@ static void cmd_fastfetch(void)
                     }
                     break;
                 }
-                case 3:
+                case 5:
                     strcpy(val, "kripos shell");
                     break;
-                case 4:
+                case 6:
                     itoa(kmalloc_used() / 1024, t1, 10);
                     strcpy(val, t1);
                     strcat(val, "K / 1M");
                     break;
-                case 5:
+                case 7:
                     if (fs_on_disk()) strcpy(val, "ext2 (persistent)");
                     else strcpy(val, "RAM");
                     break;
-                case 6:
+                case 8:
                     itoa(disk_size_sectors() * 512 / (1024 * 1024), t1, 10);
                     strcpy(val, t1);
                     strcat(val, " MB");
                     break;
-                case 7:
+                case 9:
                     itoa(min, t1, 10);
                     itoa(sec, t2, 10);
                     strcpy(val, t1);
@@ -318,10 +383,10 @@ static void cmd_fastfetch(void)
                     strcat(val, t2);
                     strcat(val, "s");
                     break;
-                case 8:
+                case 10:
                     strncpy(val, cpu, 47); val[47] = 0;
                     break;
-                case 9:
+                case 11:
                     strcpy(val, "VGA (Bochs/QEMU)");
                     break;
                 default:
@@ -355,10 +420,16 @@ static const char *help_entries[][2] = {
     { "echo text > f", "write text to file" },
     { "edit <file>", "open vim-like editor" },
     { "vim <file>",  "same as edit" },
-    { "fastfetch",   "system info (neofetch-style)" },
+    { "kripfetch",   "system info (neofetch-style)" },
+    { "install",     "install KripOSReborn to the disk (Windows-style)" },
+    { "settings",    "fullscreen settings app (display resolution)" },
     { "tech-games",  "game menu: pong, flappy bird, snake" },
     { "basic",       "TinyBASIC interpreter (basic <file>)" },
     { "bf",          "run a Brainfuck program (bf <file>)" },
+    { "ping <ip>",   "ICMP echo (default " NET_GW_TEXT ")" },
+    { "ftp <ip>",    "FTP client (dir, get, put, cd, pwd)" },
+    { "ftpserv",     "FTP server on port 21 (ESC to stop)" },
+    { "dos <file>",  "run a DOS program (.COM/.EXE)" },
     { "reboot",      "reboot the system" },
     { "poweroff",    "power off (QEMU)" },
     { "whoami",      "current user" },
@@ -409,11 +480,69 @@ static void cmd_help(const char *arg)
     screen_write("). Keys: Up/Down = history, Ctrl+L = clear, Ctrl+C = cancel\n");
 }
 
-#define CHANGELOG_COUNT 10
+static void cmd_ping(const char *arg)
+{
+    if (!net_up()) {
+        screen_write_color("ping: no network adapter\n", SCREEN_COLOR_LIGHT_RED);
+        return;
+    }
+    u32 ip = net_ip_parse(arg && arg[0] ? arg : NET_GW_TEXT);
+    char ipstr[32];
+    net_ip_format(ip, ipstr);
+    screen_write_color("PING ", SCREEN_COLOR_LIGHT_GRAY);
+    screen_write_color(ipstr, SCREEN_COLOR_LIGHT_CYAN);
+    screen_write(" (64 bytes)\n");
+    u32 t0 = timer_get_ticks();
+    int r = net_ping(ip, 3000);
+    u32 dt = timer_get_ticks() - t0;
+    if (r > 0) {
+        screen_write_color("64 bytes from ", SCREEN_COLOR_LIGHT_GREEN);
+        screen_write_color(ipstr, SCREEN_COLOR_LIGHT_GREEN);
+        screen_write(": icmp_seq=1 ttl=64 time=");
+        char buf[16];
+        itoa((int)dt * 10, buf, 10);
+        screen_write(buf);
+        screen_write(" ms\n");
+    } else if (r == 0) {
+        screen_write_color("timeout: no reply from ", SCREEN_COLOR_LIGHT_RED);
+        screen_write_color(ipstr, SCREEN_COLOR_LIGHT_RED);
+        screen_write("\n");
+    } else {
+        screen_write_color("ping: stack not ready\n", SCREEN_COLOR_LIGHT_RED);
+    }
+}
+
+#define CHANGELOG_COUNT 17
 static const char *changelog_vers[CHANGELOG_COUNT] = {
-    "0.9.1", "0.9", "0.8.1", "0.8", "0.7.1", "0.7", "0.6", "0.5", "0.4", "0.2",
+    "1.0-DEV-7", "1.0-DEV-6", "1.0-DEV-5", "1.0-DEV-4", "1.0-DEV-3", "1.0-DEV-2", "1.0-DEV-1", "0.9.1", "0.9", "0.8.1", "0.8", "0.7.1", "0.7", "0.6", "0.5", "0.4", "0.2",
 };
 static const char *changelog_text[CHANGELOG_COUNT] = {
+    "  + Paint finished: PS/2 mouse driver (IRQ12) fully working\n"
+    "  (3-byte packets, resync, edge buttons), cursor starts in the\n"
+    "  middle of the screen; keyboard fallback in Paint: arrows move\n"
+    "  the cursor, Space/Enter draw, Backspace erases\n",
+    "  + installer: progress bar while writing the disk\n"
+    "  ([####### . . . . . ] NN%)\n",
+    "  + DOS programs support ('dos'): built-in 8086 interpreter\n"
+    "  runs 16-bit .COM and MZ .EXE files from the filesystem\n"
+    "  + DOS API INT 21h: console I/O, FCB/ASCIIZ file functions\n"
+    "  (open/create/delete/rename/mkdir/chdir), date/time, INT 10h/16h/1Ah\n"
+    "  (ported from the x16-PRos compatibility layer)\n",
+    "  + network: NE2000 driver + ARP/IP/ICMP/TCP stack\n"
+    "  + ping <host>: ICMP echo\n"
+    "  + ftp <host>: FTP client (USER/PASS, dir, get, put, cd, pwd)\n"
+    "  + ftpserv: FTP server inside the OS (LIST, RETR, STOR, PASV)\n"
+    "  + GRUB menu: 'LiveCD' entry (was 'without install')\n",
+    "  + settings app ('settings'): fullscreen UI without terminal\n"
+    "  + display resolution setting: Fullscreen (auto), 640x480, 1280x720, 1920x1080\n",
+    "  + GRUB menu: 'without install' and 'Installer' entries (boot cmdline)\n"
+    "  + installer: Backspace now works when typing (kbd_getch)\n"
+    "  + boots from the hard disk: core.img with partition prefix (hd0,msdos1)\n",
+    "  + Windows-style installer ('install'): partition the disk (MBR),\n"
+    "  set user name, computer name and password (>= 6 chars)\n"
+    "  + boots from the hard disk (GRUB stage1 + core.img + ext2 partition)\n"
+    "  + fastfetch renamed to kripfetch; USER and HOST rows\n"
+    "  + LICENSE.txt shipped on the system by default\n",
     "  + boot: full-width color strip after the logo (all 16 VGA colors)\n"
     "  + fastfetch: RESOLUTION (framebuffer pixels), KERNEL, SHELL rows\n",
     "  + TinyBASIC interpreter (basic <file>): LET/PRINT/INPUT/IF/GOTO/\n"
@@ -452,7 +581,7 @@ static void cmd_changelog(const char *arg)
         }
         screen_write_color("changelog: no such version '", SCREEN_COLOR_LIGHT_RED);
         screen_write_color(arg, SCREEN_COLOR_LIGHT_RED);
-        screen_write_color("' (0.9.1, 0.9, 0.8.1, 0.8, 0.7.1, 0.7, 0.6, 0.5, 0.4, 0.2)\n",
+        screen_write_color("' (1.0-DEV-7, 1.0-DEV-6, 1.0-DEV-5, 1.0-DEV-4, 1.0-DEV-3, 1.0-DEV-2, 1.0-DEV-1, 0.9.1, 0.9, 0.8.1, 0.8, 0.7.1, 0.7, 0.6, 0.5, 0.4, 0.2)\n",
                            SCREEN_COLOR_LIGHT_RED);
         return;
     }
@@ -698,6 +827,7 @@ static void poweroff_system(void)
 
 void shell_start(void)
 {
+    sys_load_config();
     for (;;) {
         print_prompt();
         int r = read_line();
@@ -719,19 +849,32 @@ void shell_start(void)
             screen_write(" (32-bit i386), codename ");
             screen_write_color(KERNEL_CODENAME, SCREEN_COLOR_LIGHT_MAGENTA);
             screen_write("\n");
-        } else if (strcmp(cmd, "fastfetch") == 0) {
-            cmd_fastfetch();
+        } else if (strcmp(cmd, "kripfetch") == 0 || strcmp(cmd, "fastfetch") == 0) {
+            cmd_kripfetch();
+        } else if (strcmp(cmd, "install") == 0) {
+            install_run();
+        } else if (strcmp(cmd, "settings") == 0) {
+            settings_run();
         } else if (strcmp(cmd, "tech-games") == 0 || strcmp(cmd, "games") == 0) {
             games_run();
         } else if (strcmp(cmd, "basic") == 0) {
             basic_run(strtok(NULL, &save));
         } else if (strcmp(cmd, "bf") == 0) {
             bf_run(strtok(NULL, &save));
+        } else if (strcmp(cmd, "dos") == 0 || strcmp(cmd, "run") == 0) {
+            dos_run(linebuf + 4);
+        } else if (strcmp(cmd, "ping") == 0) {
+            cmd_ping(strtok(NULL, &save));
+        } else if (strcmp(cmd, "ftp") == 0) {
+            cmd_ftp(linebuf + 4);
+        } else if (strcmp(cmd, "ftpserv") == 0) {
+            cmd_ftpserv(linebuf + 8);
         } else if (strcmp(cmd, "uname") == 0) {
             screen_write(KERNEL_NAME);
             screen_write(" i386\n");
         } else if (strcmp(cmd, "whoami") == 0) {
-            screen_write("kripos\n");
+            screen_write(sys_user);
+            screen_write("\n");
         } else if (strcmp(cmd, "info") == 0) {
             cmd_info();
         } else if (strcmp(cmd, "time") == 0 || strcmp(cmd, "uptime") == 0) {

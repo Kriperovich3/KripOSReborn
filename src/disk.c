@@ -130,6 +130,45 @@ int disk_write_sectors(u32 lba, u32 count, const void *buf)
     return ata_pio_write(lba, count, buf);
 }
 
+/* bulk write: chunked internally (PIO sector count is 8-bit), ONE cache
+   flush at the end - much faster than many disk_write_sectors calls,
+   each of which flushes and re-waits the device */
+int disk_write_bulk(u32 lba, u32 count, const void *buf)
+{
+    if (lba + count > disk_sectors) return -1;
+    if (ata_wait_bsy() < 0) return -1;
+
+    const u8 *p = (const u8 *)buf;
+    u32 done = 0;
+    while (done < count) {
+        u32 n = count - done;
+        if (n > 128) n = 128;
+
+        outb(ATA_DRIVE, 0xE0 | ((lba >> 24) & 0x0F));
+        outb(ATA_SECCOUNT, (u8)n);
+        outb(ATA_LBA_LO, (u8)(lba & 0xFF));
+        outb(ATA_LBA_MID, (u8)((lba >> 8) & 0xFF));
+        outb(ATA_LBA_HI, (u8)((lba >> 16) & 0xFF));
+        outb(ATA_CMD, ATA_CMD_WRITE);
+
+        const u16 *w = (const u16 *)p;
+        for (u32 s = 0; s < n; s++) {
+            if (ata_wait_bsy() < 0) return -1;
+            if (ata_wait_drq() < 0) return -1;
+            for (int i = 0; i < 256; i++)
+                outw(ATA_DATA, w[s * 256 + i]);
+            io_wait();
+        }
+        if (ata_wait_bsy() < 0) return -1;   /* device idle before next chunk */
+        p += n * 512;
+        lba += n;
+        done += n;
+    }
+    if (ata_wait_bsy() < 0) return -1;
+    outb(ATA_CMD, 0xE7);   /* cache flush: guarantee data hits the host file */
+    return ata_wait_bsy();
+}
+
 u32 disk_size_sectors(void)
 {
     return disk_sectors;

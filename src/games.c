@@ -6,11 +6,14 @@
 #include "screen.h"
 #include "keyboard.h"
 #include "timer.h"
+#include "serial.h"
 #include "string.h"
 #include "games.h"
+#include "mouse.h"
+#include "fs.h"
 
-#define GBUF_MAX_W 144
-#define GBUF_MAX_H 96
+#define GBUF_MAX_W 240
+#define GBUF_MAX_H 135
 #define SNAKE_MAX  512
 #define PIPE_MAX   12
 #define PADDLE_H   5
@@ -90,6 +93,7 @@ static void draw_menu(void)
     gwrite(mid - 3, 5, "1. Pong", SCREEN_COLOR_LIGHT_GREEN);
     gwrite(mid - 7, 6, "2. Flappy Bird", SCREEN_COLOR_LIGHT_GREEN);
     gwrite(mid - 4, 7, "3. Snake", SCREEN_COLOR_LIGHT_GREEN);
+    gwrite(mid - 8, 8, "4. Paint", SCREEN_COLOR_LIGHT_GREEN);
     gwrite(mid - 12, 10, "Enter game number + Enter,", SCREEN_COLOR_LIGHT_GRAY);
     gwrite(mid - 11, 11, "or type 'exit' to quit", SCREEN_COLOR_LIGHT_GRAY);
     gwrite(mid - 14, 12, "ESC in a game - back to menu", SCREEN_COLOR_DARK_GRAY);
@@ -114,8 +118,8 @@ static int menu_read_choice(void)
         if (e.key == KEY_ENTER) {
             buf[n] = 0;
             if (strcmp(buf, "exit") == 0) return 0;
-            if (n == 1 && buf[0] >= '1' && buf[0] <= '3') return buf[0] - '0';
-            gwrite(0, gh - 2, "invalid: type 1-3 or 'exit'", SCREEN_COLOR_LIGHT_RED);
+            if (n == 1 && buf[0] >= '1' && buf[0] <= '4') return buf[0] - '0';
+            gwrite(0, gh - 2, "invalid: type 1-4 or 'exit'", SCREEN_COLOR_LIGHT_RED);
             gclear_row(py, SCREEN_COLOR_BLACK);
             gput(0, py, '>', SCREEN_COLOR_LIGHT_GREEN);
             gflush();
@@ -469,6 +473,376 @@ static int game_snake(void)
     }
 }
 
+/* ---- paint ------------------------------------------------------------ */
+
+#define PAINT_BLOCK   0xDB          /* full block glyph (cp866) */
+#define UNDO_MAX      64            /* undo strokes */
+#define STROKE_MAX    512           /* cells per stroke */
+
+typedef struct {
+    u8  x, y;
+    u16 old;
+} undo_px_t;
+
+typedef struct {
+    undo_px_t px[STROKE_MAX];
+    u16 n;
+} undo_stroke_t;
+
+static u16 canvas[GBUF_MAX_W * GBUF_MAX_H];
+
+static undo_stroke_t undo_st[UNDO_MAX];
+static int undo_cnt = 0;
+static undo_px_t cur_stroke[STROKE_MAX];
+static int cur_n = 0;
+
+/* canvas rows: 1 .. gh-3; palette row: gh-1; status row: gh-2 */
+static int cvs_top = 1;
+static int cvs_h;              /* canvas height in cells */
+static u8 paint_color = SCREEN_COLOR_YELLOW;
+static char paint_msg[64];
+
+static int paint_in_canvas(int x, int y)
+{
+    return x >= 0 && x < gw && y >= cvs_top && y < cvs_top + cvs_h;
+}
+
+static void paint_px(int x, int y, u16 v)
+{
+    canvas[y * gw + x] = v;
+    gput(x, y, (char)(v & 0xFF), (u8)(v >> 8));
+}
+
+static void paint_record(int x, int y, u16 old)
+{
+    if (cur_n >= STROKE_MAX) return;
+    for (int i = 0; i < cur_n; i++)
+        if (cur_stroke[i].x == x && cur_stroke[i].y == y) return;
+    cur_stroke[cur_n].x = (u8)x;
+    cur_stroke[cur_n].y = (u8)y;
+    cur_stroke[cur_n].old = old;
+    cur_n++;
+}
+
+static void stroke_push(void)
+{
+    if (cur_n == 0) return;
+    if (undo_cnt < UNDO_MAX) {
+        undo_stroke_t *s = &undo_st[undo_cnt];
+        s->n = (u16)cur_n;
+        for (int i = 0; i < cur_n; i++) s->px[i] = cur_stroke[i];
+        undo_cnt++;
+    }
+    cur_n = 0;
+}
+
+static void paint_undo(void)
+{
+    if (undo_cnt == 0) {
+        strcpy(paint_msg, "nothing to undo");
+        return;
+    }
+    undo_cnt--;
+    undo_stroke_t *s = &undo_st[undo_cnt];
+    for (int i = 0; i < s->n; i++) {
+        int x = s->px[i].x;
+        int y = s->px[i].y;
+        if (paint_in_canvas(x, y)) paint_px(x, y, s->px[i].old);
+    }
+    strcpy(paint_msg, "undo");
+}
+
+static void paint_stroke(int x, int y, u16 v)
+{
+    if (!paint_in_canvas(x, y)) return;
+    u16 old = canvas[y * gw + x];
+    if (old == v) return;
+    paint_record(x, y, old);
+    paint_px(x, y, v);
+}
+
+static void draw_palette(void)
+{
+    for (int i = 0; i < 16; i++) {
+        int x = i * 5;
+        for (int j = 0; j < 4; j++)
+            gput(x + j, gh - 1, PAINT_BLOCK, (u8)i);
+        gput(x + 4, gh - 1, ' ', SCREEN_COLOR_BLACK);
+    }
+    gput(gw - 1, gh - 1, ' ', SCREEN_COLOR_BLACK);
+}
+
+static void draw_status(void)
+{
+    char b[64];
+    gclear_row(gh - 2, SCREEN_COLOR_BLACK);
+    gwrite(0, gh - 2, "color: ", SCREEN_COLOR_LIGHT_GRAY);
+    itoa(paint_color, b, 10);
+    gwrite(7, gh - 2, b, SCREEN_COLOR_LIGHT_GRAY);
+    gwrite(10, gh - 2, " strokes: ", SCREEN_COLOR_LIGHT_GRAY);
+    itoa(undo_cnt, b, 10);
+    gwrite(20, gh - 2, b, SCREEN_COLOR_LIGHT_GRAY);
+    if (paint_msg[0]) {
+        int ml = strlen(paint_msg);
+        if (ml > gw - 24) ml = gw - 24;
+        for (int i = 0; i < ml; i++)
+            gput(24 + i, gh - 2, paint_msg[i], SCREEN_COLOR_LIGHT_CYAN);
+    }
+}
+
+static void draw_title(void)
+{
+    gclear_row(0, SCREEN_COLOR_BLACK);
+    gwrite(0, 0, "Paint: LMB draw  RMB erase  Ctl-Z undo  Ctl-S save  ESC menu",
+           SCREEN_COLOR_LIGHT_CYAN);
+}
+
+/* ask for a file name on the status row; returns 1 on Enter, 0 on ESC */
+static int ask_name(char *out, int max)
+{
+    int n = 0;
+    out[0] = 0;
+    gclear_row(gh - 2, SCREEN_COLOR_BLACK);
+    gwrite(0, gh - 2, "save as: ", SCREEN_COLOR_YELLOW);
+    gflush();
+    for (;;) {
+        key_event_t e = kbd_get_event();
+        if (!e.ch && !e.key) {
+            cpu_halt();
+            continue;
+        }
+        if (e.released) continue;
+        if (e.key == KEY_ESC) return 0;
+        if (e.key == KEY_ENTER) {
+            out[n] = 0;
+            return 1;
+        }
+        if (e.key == KEY_BACKSPACE) {
+            if (n > 0) {
+                n--;
+                gput(10 + n, gh - 2, ' ', SCREEN_COLOR_BLACK);
+                gflush();
+            }
+            continue;
+        }
+        if (e.ch >= 0x20 && n < max - 1) {
+            out[n++] = e.ch;
+            out[n] = 0;
+            gput(10 + n - 1, gh - 2, e.ch, SCREEN_COLOR_WHITE);
+            gflush();
+        }
+    }
+}
+
+/* save the canvas as a 24-bit BMP, 8x8 pixels per cell */
+static int save_bmp(const char *name)
+{
+    u32 bw = (u32)gw * 8;
+    u32 bh = (u32)cvs_h * 8;
+    u32 row = bw * 3;
+    u32 stride = (row + 3) & ~3u;
+    u32 img = stride * bh;
+    u32 total = 54 + img;
+    char *buf = kmalloc(total);
+    if (!buf) return 0;
+    memset(buf, 0, total);
+    buf[0] = 'B';
+    buf[1] = 'M';
+    *(u32 *)(buf + 2) = total;
+    *(u32 *)(buf + 10) = 54;
+    *(u32 *)(buf + 14) = 40;
+    *(u32 *)(buf + 18) = bw;
+    *(u32 *)(buf + 22) = bh;
+    *(u16 *)(buf + 26) = 1;
+    *(u16 *)(buf + 28) = 24;
+    *(u32 *)(buf + 34) = img;
+
+    for (int cy = 0; cy < cvs_h; cy++) {
+        for (int cx = 0; cx < gw; cx++) {
+            u16 v = canvas[(cvs_top + cy) * gw + cx];
+            u8 col = (u8)((v >> 8) & 0x0F);
+            u8 r, g, b;
+            screen_palette_rgb(col, &r, &g, &b);
+            for (int sy = 0; sy < 8; sy++) {
+                u32 o = ((u32)(bh - 1) - (u32)cy * 8 - (u32)sy) * stride + (u32)cx * 3;
+                buf[54 + o + 0] = b;
+                buf[54 + o + 1] = g;
+                buf[54 + o + 2] = r;
+            }
+        }
+    }
+
+    i32 e = fs_create(fs_cwd, name, 0);
+    if (e < 0) {
+        kfree(buf);
+        return -1;
+    }
+    int rc = fs_write(e, buf, total);
+    kfree(buf);
+    return rc == 0 ? 1 : -2;
+}
+
+static int game_paint(void)
+{
+    cvs_top = 1;
+    cvs_h = gh - 3;
+    if (cvs_h < 1) cvs_h = 1;
+    paint_color = SCREEN_COLOR_YELLOW;
+    paint_msg[0] = 0;
+    undo_cnt = 0;
+    cur_n = 0;
+
+    gclear(SCREEN_COLOR_BLACK);
+    for (int y = cvs_top; y < cvs_top + cvs_h; y++)
+        for (int x = 0; x < gw; x++)
+            canvas[y * gw + x] = 0x0F00 | ' ';
+    draw_title();
+    draw_palette();
+    draw_status();
+    gflush();
+
+    int first = 1;
+    int saved_x = 0, saved_y = 0;
+    int cur_x = -1, cur_y = -1;
+    u8 kb_btns = 0, kb_btns_prev = 0;
+
+    for (;;) {
+        mouse_poll();
+        mouse_t vm = *mouse_get();
+        if (vm.moved) {
+            cur_x = vm.x;
+            cur_y = vm.y;
+        }
+        if (cur_x < 0) {
+            cur_x = vm.x;
+            cur_y = vm.y;
+        }
+        vm.x = cur_x;
+        vm.y = cur_y;
+
+        key_event_t e = kbd_get_event();
+        if (e.key == KEY_ESC && !e.released) break;
+        if (!e.released && ((e.mods & KEYMOD_CTRL) || e.ch == 0x1A || e.ch == 0x13)) {
+            if (e.ch == 'z' || e.ch == 'Z' || e.ch == 0x1A) {
+                stroke_push();
+                paint_undo();
+                draw_status();
+                gflush();
+            } else if (e.ch == 's' || e.ch == 'S' || e.ch == 0x13) {
+                stroke_push();
+                char name[33];
+                if (ask_name(name, 33)) {
+                    if (strlen(name) == 0) {
+                        strcpy(paint_msg, "empty name");
+                    } else if (strchr(name, ' ') >= 0) {
+                        strcpy(paint_msg, "no spaces in name");
+                    } else {
+                        char full[40];
+                        strcpy(full, name);
+                        int has = 0;
+                        int ln = strlen(full);
+                        if (ln >= 4 && strcmp(full + ln - 4, ".bmp") == 0) has = 1;
+                        if (!has) strcat(full, ".bmp");
+                        if (strlen(full) >= FS_MAX_NAME) {
+                            strcpy(paint_msg, "name too long");
+                        } else {
+                            int rc = save_bmp(full);
+                            if (rc == 1) {
+                                strcpy(paint_msg, "saved ");
+                                strcat(paint_msg, full);
+                            } else {
+                                strcpy(paint_msg, "save failed");
+                            }
+                        }
+                    }
+                } else {
+                    strcpy(paint_msg, "save cancelled");
+                }
+                draw_status();
+                gflush();
+            }
+            continue;
+        }
+
+        /* keyboard fallback: arrows/WASD move the cursor, Space/Enter draw,
+           Backspace erases (also works when no PS/2 mouse is present).
+           Serial input has no release events, so moves are one-shot. */
+        if (e.released) {
+            if (e.ch == ' ' || e.key == KEY_ENTER) kb_btns &= (u8)~1;
+            if (e.key == KEY_BACKSPACE) kb_btns &= (u8)~2;
+        } else {
+            if (e.ch == ' ' || e.key == KEY_ENTER) kb_btns |= 1;
+            if (e.key == KEY_BACKSPACE) kb_btns |= 2;
+            int dx = 0, dy = 0;
+            if (e.key == KEY_UP || e.ch == 'w' || e.ch == 'W') dy = -1;
+            else if (e.key == KEY_DOWN || e.ch == 's' || e.ch == 'S') dy = 1;
+            else if (e.key == KEY_LEFT || e.ch == 'a' || e.ch == 'A') dx = -1;
+            else if (e.key == KEY_RIGHT || e.ch == 'd' || e.ch == 'D') dx = 1;
+            if (dx || dy) {
+                cur_x += dx;
+                cur_y += dy;
+                if (cur_x < 0) cur_x = 0;
+                if (cur_x >= gw) cur_x = gw - 1;
+                if (cur_y < 0) cur_y = 0;
+                if (cur_y >= gh) cur_y = gh - 1;
+                vm.x = cur_x;
+                vm.y = cur_y;
+                vm.moved = 1;
+            }
+        }
+        vm.buttons |= kb_btns;
+        vm.btn_down |= (u8)(kb_btns & ~kb_btns_prev);
+        vm.btn_up |= (u8)(kb_btns_prev & ~kb_btns);
+        kb_btns_prev = kb_btns;
+        kb_btns = 0;   /* one-shot: serial input has no release events */
+        const mouse_t *m = &vm;
+
+        /* color swatches on the bottom row */
+        if (m->btn_down & 1 && m->y == gh - 1) {
+            int i = m->x / 5;
+            if (i >= 0 && i < 16 && m->x % 5 < 4) {
+                paint_color = (u8)i;
+                strcpy(paint_msg, "color set");
+                draw_status();
+            }
+        }
+
+        /* draw with the left button, erase with the right */
+        if (m->btn_down & 1 && paint_in_canvas(m->x, m->y)) {
+            paint_stroke(m->x, m->y, (u16)(paint_color << 8 | PAINT_BLOCK));
+        }
+        if ((m->buttons & 1) && (m->moved || m->btn_down) && paint_in_canvas(m->x, m->y)) {
+            paint_stroke(m->x, m->y, (u16)(paint_color << 8 | PAINT_BLOCK));
+        }
+        if ((m->buttons & 2) && (m->moved || m->btn_down) && paint_in_canvas(m->x, m->y)) {
+            paint_stroke(m->x, m->y, 0x0F00 | ' ');
+        }
+        if (m->btn_up & 1) stroke_push();
+
+        /* cursor marker: inverted cell under the mouse */
+        if (first) {
+            first = 0;
+            saved_x = m->x;
+            saved_y = m->y;
+        }
+        if (m->moved || m->btn_down || m->btn_up || first) {
+            gput(saved_x, saved_y, (char)(canvas[saved_y * gw + saved_x] & 0xFF),
+                 (u8)((canvas[saved_y * gw + saved_x] >> 8) & 0x0F));
+            gflush();
+            saved_x = m->x;
+            saved_y = m->y;
+        }
+        u16 cv = (saved_y >= 0 && saved_y < gh) ? canvas[saved_y * gw + saved_x] : 0x0F00;
+        u8 fg = (u8)((cv >> 8) & 0x0F);
+        u8 bg = (u8)((cv >> 12) & 0x0F);
+        gput(saved_x, saved_y, (char)(cv & 0xFF), (u8)((fg << 4) | bg));
+        gflush();
+
+        sleep_ms(10);
+    }
+    return 0;
+}
+
 /* ---- launcher -------------------------------------------------------- */
 
 void games_run(void)
@@ -483,6 +857,7 @@ void games_run(void)
         if (c == 1) game_pong();
         else if (c == 2) game_flappy();
         else if (c == 3) game_snake();
+        else if (c == 4) game_paint();
     }
     screen_set_cursor_visible(1);
     screen_clear();

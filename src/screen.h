@@ -41,7 +41,21 @@ void screen_set_cursor(u8 x, u8 y);
 void screen_set_cursor_visible(int visible);
 void screen_get_size(u8 *w, u8 *h);
 
+/* cell box size in pixels (framebuffer font scale, 8x8 in text mode) */
+void screen_get_cell_box(u32 *cw, u32 *ch);
+
+/* VGA palette color (0-15) -> RGB components */
+void screen_palette_rgb(u8 color, u8 *r, u8 *g, u8 *b);
+
 /* framebuffer pixel resolution (0,0 if VGA text mode) */
 void screen_fb_resolution(u32 *w, u32 *h);
+
+/* Logical console resolution (screen_set_resolution), 0,0 if VGA text mode */
+void screen_logical_resolution(u32 *w, u32 *h);
+
+/* Switch the logical console to the given pixel resolution: the cell grid
+   becomes w/8 x h/8 with 1x font scale, centered on the physical
+   framebuffer (letterboxed). No-op in VGA text mode. */
+void screen_set_resolution(u32 w, u32 h);
 
 #endif
